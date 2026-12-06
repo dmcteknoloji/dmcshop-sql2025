@@ -12,7 +12,23 @@ namespace DMCShop.Cli.Commands;
 
 internal sealed class EmbedProductsCommand(IServiceProvider sp)
 {
+    // Cikis kodlari: 0 tamam, 2 uretim/yazma hatasi, 4 filtreyle hic satir yok.
+    // setup.sh bu kodu kontrol eder; hata sessizce yutulmamali.
     public async Task<int> RunAsync(string[] args)
+    {
+        try
+        {
+            return await RunCoreAsync(args);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            var log = sp.GetRequiredService<ILoggerFactory>().CreateLogger("embed-products");
+            log.LogError(ex, "Embedding uretimi basarisiz: {Message}", ex.Message);
+            return 2;
+        }
+    }
+
+    private async Task<int> RunCoreAsync(string[] args)
     {
         using var scope = sp.CreateScope();
         var log      = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("embed-products");
@@ -22,6 +38,8 @@ internal sealed class EmbedProductsCommand(IServiceProvider sp)
         var batchSize = ParseBatchSize(args);
         var (rangeStart, rangeEnd) = ParseRange(args);
         var onlyMissing = args.Contains("--only-missing");
+        // setup.sh indeksi kendisi (uzun zaman asimiyla) olusturur.
+        var skipIndex = args.Contains("--skip-index");
 
         IQueryable<DMCShop.Domain.Entities.ProductEmbedding> q = db.ProductEmbeddings.AsNoTracking();
         if (rangeStart is { } s) q = q.Where(e => e.ProductId >= s);
@@ -44,7 +62,7 @@ internal sealed class EmbedProductsCommand(IServiceProvider sp)
                 new Microsoft.Data.SqlClient.SqlParameter("@e", rangeEnd   ?? int.MaxValue))
                 .ToListAsync();
             var rowsM = missing.Select(m => new { m.ProductId, m.SourceText }).ToList();
-            await RunBatchAsync(rowsM, batchSize, provider, db, log);
+            await RunBatchAsync(rowsM, batchSize, provider, db, log, skipIndex);
             return 0;
         }
 
@@ -59,13 +77,13 @@ internal sealed class EmbedProductsCommand(IServiceProvider sp)
             return 4;
         }
 
-        await RunBatchAsync(rows.Select(r => new { r.ProductId, r.SourceText }).ToList(), batchSize, provider, db, log);
+        await RunBatchAsync(rows.Select(r => new { r.ProductId, r.SourceText }).ToList(), batchSize, provider, db, log, skipIndex);
         return 0;
     }
 
     private async Task RunBatchAsync<T>(
         List<T> rows, int batchSize,
-        IEmbeddingProvider provider, DMCShopDbContext db, ILogger log)
+        IEmbeddingProvider provider, DMCShopDbContext db, ILogger log, bool skipIndex)
     {
         if (rows.Count == 0)
         {
@@ -86,6 +104,12 @@ internal sealed class EmbedProductsCommand(IServiceProvider sp)
             var ids   = slice.Select(r => (int)r!.GetType().GetProperty("ProductId")!.GetValue(r)!).ToList();
 
             var vectors = await provider.EmbedBatchAsync(texts);
+            if (vectors.Count != slice.Count)
+                throw new InvalidOperationException(
+                    $"Provider {slice.Count} metin icin {vectors.Count} vektor dondurdu.");
+            if (vectors.Any(v => v.Length != provider.Dimensions))
+                throw new InvalidOperationException(
+                    $"Provider beklenen {provider.Dimensions} boyutlu vektor dondurmedi.");
 
             for (var i = 0; i < slice.Count; i++)
             {
@@ -100,6 +124,12 @@ internal sealed class EmbedProductsCommand(IServiceProvider sp)
         sw.Stop();
         log.LogInformation("Tamam — {Written} satır {Elapsed:N0} ms'de yazıldı (ortalama {Avg:N0} ms/ürün)",
             written, sw.ElapsedMilliseconds, sw.ElapsedMilliseconds / (double)Math.Max(1, written));
+
+        if (skipIndex)
+        {
+            log.LogInformation("--skip-index: DiskANN indeksi bu komutta olusturulmadi.");
+            return;
+        }
 
         log.LogInformation("DiskANN index'i (yeniden) oluşturuluyor…");
         await RecreateVectorIndexAsync(db, provider, log);
@@ -122,6 +152,9 @@ internal sealed class EmbedProductsCommand(IServiceProvider sp)
 
     private static async Task RecreateVectorIndexAsync(DMCShopDbContext db, IEmbeddingProvider provider, ILogger log)
     {
+        // Buyuk katalogda varsayilan 30 sn komut zaman asimi indeks icin yetmez.
+        db.Database.SetCommandTimeout(TimeSpan.FromMinutes(10));
+
         var (indexName, column) = provider.Name switch
         {
             "openai" => ("vix_pe_openai", "embedding_openai_1536"),

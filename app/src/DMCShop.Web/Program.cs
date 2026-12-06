@@ -1,3 +1,4 @@
+using DMCShop.Web;
 using DMCShop.Data;
 using DMCShop.Providers;
 using DMCShop.Search;
@@ -24,6 +25,8 @@ builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
 builder.Services.AddDMCShopApiContract(builder.Configuration);
+
+builder.Services.AddDMCShopHealth();
 
 var app = builder.Build();
 
@@ -110,6 +113,8 @@ app.MapGet("/api/rank-of", async (string? q, string? productId, string? pool, Ve
 .WithRequestTimeout(ApiContract.SearchPolicy)
 .AddEndpointFilter(ApiContract.IptalFiltresi)
 .RequireRateLimiting(ApiContract.SearchPolicy);
+
+app.MapDMCShopHealth();
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();

@@ -65,7 +65,10 @@ do
         exit 3
     fi
     echo "> ${script}"
-    sqlcmd -C -I -S "${HOST}" -U sa -P "${PASSWORD}" -d master -i "${path}" -b
+    # 09-server-memory.sql $(DMCSHOP_MAX_MEMORY_MB) kullanir. Tanimsiz birakilirsa
+    # mssql-tools18 -b ile hata verip bootstrap'i durdurur; varsayilani burada ver.
+    sqlcmd -C -I -S "${HOST}" -U sa -P "${PASSWORD}" -d master -i "${path}" -b \
+           -v DMCSHOP_MAX_MEMORY_MB="${DMCSHOP_MAX_MEMORY_MB:-3072}"
 done
 
 # Doğrulama
