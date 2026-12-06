@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using DMCShop.Web;
 using DMCShop.Data;
 using DMCShop.Providers;
@@ -24,6 +25,16 @@ builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
 builder.Services.AddDMCShopHealth();
+
+// Birden fazla replika (ornegin Container Apps) ayni anahtar halkasini paylasmali.
+// Dizin verilmezse varsayilan davranis (yerel dosya sistemi) degismez.
+var keysPath = builder.Configuration["DataProtection:KeysPath"];
+if (!string.IsNullOrWhiteSpace(keysPath))
+{
+    builder.Services.AddDataProtection()
+        .SetApplicationName("DMCShop")
+        .PersistKeysToFileSystem(new DirectoryInfo(keysPath));
+}
 
 var app = builder.Build();
 

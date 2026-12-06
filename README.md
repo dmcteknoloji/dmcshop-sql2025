@@ -244,7 +244,7 @@ dmcshop-sql2025/
 | HTTPS (self-signed Caddy) | ✓ Tamam | 2026-05-18 |
 | Custom domain + Let's Encrypt (demo.dmcteknoloji.com) | ✓ Tamam | 2026-05-18 |
 | NSG SSH daraltma + SA password rotation + retention cron | ✓ Tamam | 2026-05-18 |
-| Container Apps autoscale (refaktör) | Planlı  | —           |
+| Container Apps autoscale (refaktör) | Pilot taslağı ([docs/09](docs/09-container-apps-pilot.md)) | —           |
 | GitHub Actions CI (build + test + guvenlik denetimi) | ✓ Tamam | 2026-09-04 |
 
 ---

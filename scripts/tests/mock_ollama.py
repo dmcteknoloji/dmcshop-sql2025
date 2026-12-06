@@ -7,6 +7,7 @@ Kullanim: mock_ollama.py PORT SAYAC_DOSYASI [BASARILI_ISTEK_SAYISI]
 - SAYAC_DOSYASI her istekte toplam istek sayisiyla yeniden yazilir.
 """
 import json
+import os
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -71,4 +72,5 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
 
 
-Server(("127.0.0.1", port), Handler).serve_forever()
+# MOCK_BIND=0.0.0.0 verilirse konteynerlerden de erisilir (varsayilan yalniz yerel)
+Server((os.environ.get("MOCK_BIND", "127.0.0.1"), port), Handler).serve_forever()
