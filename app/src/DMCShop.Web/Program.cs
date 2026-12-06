@@ -2,7 +2,6 @@ using DMCShop.Web;
 using DMCShop.Data;
 using DMCShop.Providers;
 using DMCShop.Search;
-using DMCShop.Web;
 using DMCShop.Web.Components;
 using Microsoft.FluentUI.AspNetCore.Components;
 
