@@ -24,19 +24,6 @@ export DMCSHOP_EMBED_CMD="dotnet ${REPO_ROOT}/app/src/DMCShop.Cli/bin/Release/ne
 export DMCSHOP_EMBED_LOG="${WORK}/embed.log"
 export EMBED_BATCH=10
 
-MOCK_PID=""
-start_mock() { # start_mock [basarili_istek_sayisi]
-    stop_mock
-    MOCK_PORT="$(free_port)"
-    rm -f "${WORK}/count"
-    python3 "${TESTS_DIR}/mock_ollama.py" "${MOCK_PORT}" "${WORK}/count" "$@" &
-    MOCK_PID=$!
-    BG_PIDS+=("${MOCK_PID}")
-    export DMCSHOP_Provider__Ollama__Endpoint="http://127.0.0.1:${MOCK_PORT}"
-    sleep 1
-}
-stop_mock() { [[ -n "${MOCK_PID}" ]] && kill "${MOCK_PID}" 2>/dev/null; MOCK_PID=""; }
-requests() { cat "${WORK}/count" 2>/dev/null || echo 0; }
 run() { "${SCRIPTS_DIR}/embed-products.sh" >"${WORK}/run.out" 2>&1; local r=$?; [[ -n "${DEBUG_TEST:-}" ]] && cat "${WORK}/run.out" >&2; echo "${r}"; }
 
 total="$(sqlq "SELECT COUNT(*) FROM shop.product")"

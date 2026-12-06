@@ -83,6 +83,20 @@ sqlq() { # tek deger doner
 
 free_port() { python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])'; }
 
+MOCK_PID=""
+start_mock() { # start_mock [basarili_istek_sayisi]
+    stop_mock
+    MOCK_PORT="$(free_port)"
+    rm -f "${WORK}/count"
+    python3 "${TESTS_DIR}/mock_ollama.py" "${MOCK_PORT}" "${WORK}/count" "$@" &
+    MOCK_PID=$!
+    BG_PIDS+=("${MOCK_PID}")
+    export DMCSHOP_Provider__Ollama__Endpoint="http://127.0.0.1:${MOCK_PORT}"
+    sleep 1
+}
+stop_mock() { [[ -n "${MOCK_PID}" ]] && kill "${MOCK_PID}" 2>/dev/null; MOCK_PID=""; }
+requests() { cat "${WORK}/count" 2>/dev/null || echo 0; }
+
 summary() {
     echo
     echo "Toplam: $((PASS + FAIL)), gecen: ${PASS}, dusen: ${FAIL}"
