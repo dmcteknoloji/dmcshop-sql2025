@@ -218,7 +218,8 @@ dmcshop-sql2025/
 │   ├── bootstrap.sh              # sqlcmd ile sql/ dosyalarını çalıştırır
 │   ├── docker-compose.yml        # mssql + ollama (restart: unless-stopped)
 │   ├── vm-schedule.sh            # az vm start/stop helper
-│   └── backup.sh                 # BACKUP DATABASE → /backups, rotation 7gün
+│   ├── backup.sh                 # BACKUP WITH CHECKSUM + VERIFYONLY + SHA-256, rotasyon 7 gün
+│   └── restore-verify.sh         # yedeği ayrı geçici SQL örneğinde geri yükler, CHECKDB
 └── docs/
     ├── 01-getting-started.md     # adım adım kurulum + sorun giderme
     ├── handbook.md               # workshop 60-90 dk turu
