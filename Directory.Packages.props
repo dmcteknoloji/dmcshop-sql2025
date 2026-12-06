@@ -39,6 +39,7 @@
     <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.4" />
     <PackageVersion Include="coverlet.collector" Version="6.0.4" />
     <PackageVersion Include="Testcontainers.MsSql" Version="4.14.0" />
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.8" />
     <!-- Testcontainers uzerinden gelen SSH.NET 2023.0.0'da yuksek onemli acik
          var (GHSA-q939-rpr3-3284); yamali surume sabitlendi. -->
     <PackageVersion Include="SSH.NET" Version="2026.0.0" />
