@@ -21,9 +21,22 @@ state = {"n": 0}
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def read_body(self):
+        # .NET istemcisi govdeyi Content-Length ile de, chunked de gonderebilir.
+        # Okunmayan bayt kalirsa keep-alive baglantisinda sonraki istek bozulur.
+        if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
+            while True:
+                size = int(self.rfile.readline().strip() or b"0", 16)
+                if size == 0:
+                    self.rfile.readline()
+                    break
+                self.rfile.read(size)
+                self.rfile.readline()
+        else:
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+
     def do_POST(self):
-        length = int(self.headers.get("Content-Length", 0))
-        self.rfile.read(length)
+        self.read_body()
         if self.path == "/api/chat":
             body = json.dumps({"message": {"role": "assistant", "content": "Sahte yanit"}}).encode()
             self.send_response(200)
