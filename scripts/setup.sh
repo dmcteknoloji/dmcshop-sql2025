@@ -9,7 +9,7 @@
 #   2) ollama'ya bge-m3 + qwen2.5:3b indir
 #   3) bootstrap.sh (schema + showcase 120 ürün seed)
 #   4) DMCSHOP_SCALE=large ise: sql/30-33 (50K ürün, 10K müşteri, 100K sipariş)
-#   5) vector index drop → embedding üret → uzun-timeout ile index yeniden oluştur
+#   5) eksik embedding üret (hata verirse dur) → DiskANN index yalnız gerekirse kur → doğrula
 #   6) Blazor uygulamasını hazır bırak (manuel başlatma)
 #
 # Kullanım:
@@ -150,45 +150,13 @@ if [[ "${DMCSHOP_SCALE}" == "large" ]]; then
     fi
 fi
 
-# ---- 5) Embedding üretimi -------------------------------------------------
-# Vector.product_embedding satırları source_text dolu olmalı (eksik olanları ekle)
-say "Eksik vector.product_embedding satırlarını ekle"
-# DiskANN index varsa DML yasak — drop, INSERT, embed sonunda recreate
-sqlexec "
-IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'vix_pe_bge')
-    DROP INDEX vix_pe_bge ON vector.product_embedding;
-
-INSERT INTO vector.product_embedding (product_id, source_text)
-SELECT p.product_id, CONCAT(p.name, N'. ', c.name, N'. ', p.description_tr)
-FROM   shop.product p
-JOIN   shop.product_category c ON c.category_id = p.category_id
-WHERE  NOT EXISTS (SELECT 1 FROM vector.product_embedding pe WHERE pe.product_id = p.product_id);
-
-SELECT COUNT(*) AS satir FROM vector.product_embedding;
-"
-
-say "Embedding üretimi (Ollama bge-m3)"
-before="$(count_embedded)"
-echo "  başlangıç: ${before} embedded"
-dotnet run --project "${REPO_ROOT}/app/src/DMCShop.Cli" -c Release -- \
-    embed-products --only-missing --batch "${EMBED_BATCH}" 2>&1 | grep -E "^[0-9]+:" | tail -20 || true
-after="$(count_embedded)"
-echo "  bitiş:     ${after} embedded"
-
-# ---- 6) DiskANN vector index ----------------------------------------------
-# embed-products kendisi yarat-recreate yapsa da büyük setlerde EF Core
-# command timeout (30 sn) yetmez. Burada -t 600 ile manuel.
-say "DiskANN vector index (50K vector ~70 sn, 120 vector ~1 sn)"
-sqlexec "
-IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'vix_pe_bge')
-    DROP INDEX vix_pe_bge ON vector.product_embedding;
-
-CREATE VECTOR INDEX vix_pe_bge
-ON vector.product_embedding (embedding_bge_1024)
-WITH (METRIC = 'cosine', TYPE = 'DiskANN', MAXDOP = 4);
-
-SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID('vector.product_embedding') AND type = 8;
-" 600
+# ---- 5) Embedding üretimi + DiskANN indeksi ---------------------------------
+# embed-products.sh: eksik satırları ekler, eksik embedding'leri üretir, indeksi
+# yalnızca gerekirse kurar ve sonunda kapsamı + indeksi + bir aramayı doğrular.
+# Komut hata verirse (Ollama kapalı, model yok vb.) kurulum burada durur.
+say "Embedding üretimi ve DiskANN indeksi (Ollama bge-m3)"
+"${SCRIPT_DIR}/embed-products.sh" \
+    || die "embedding adımı başarısız (çıkış kodu $?). Tekrar çalıştırmak eksik satırlardan devam eder."
 
 # ---- 6.5) External model (T-SQL workshop için) ---------------------------
 say "EXTERNAL MODEL tanımları (T-SQL'den AI_GENERATE_EMBEDDINGS için)"
