@@ -59,6 +59,36 @@ docker compose -f scripts/docker-compose.yml up -d
 
 Azure VM'de: `.env` yerine `appsettings.Production.json` veya **Azure Key Vault**.
 
+### 2.1 Web uygulaması için kısıtlı SQL kullanıcısı
+
+Web uygulaması `sa` ile bağlanmaz. `infra/deploy.sh` dağıtım sırasında
+`scripts/create-web-user.sh` ile `dmcshop_web` kullanıcısını kurar ve
+`/etc/dmcshop/web.env` içine yalnız onun bağlantı dizesini yazar. `sa` kurulum, embedding
+üretimi, yedek ve bakım için kalır.
+
+| Kapsam | İzin | Neden |
+| --- | --- | --- |
+| `shop`, `graph`, `vector` şemaları | `SELECT` | katalog, arama, fraud, öneri, `VECTOR_SEARCH` |
+| `vector.query_log` | `INSERT` | asistan ve arama denetim kaydı |
+| Sunucu (login) | `VIEW SERVER PERFORMANCE STATE` | `/olcum` sürüm, CPU, bellek (`sys.dm_os_sys_info`) |
+
+Sunucu kapsamlı iznin sınırı: salt okunur DMV iznidir, veri okutmaz ve ayar değiştirtmez,
+ama sunucudaki tüm oturum ve sorgu istatistiklerini görür. `/olcum` sayfası gerekmiyorsa
+`REVOKE VIEW SERVER PERFORMANCE STATE FROM dmcshop_web` ile geri alınır, sayfa o zaman hata verir.
+`ops` şeması, DDL, `ALTER`, `sp_configure`, `UPDATE`, `DELETE`, `EXECUTE` verilmez.
+
+Var olan bir VM'de geçiş:
+
+```bash
+ssh dmcshop@<vm> 'cd ~/dmcshop-sql2025 && \
+  DMCSHOP_SA_PASSWORD="<sa parolası>" \
+  DMCSHOP_WEB_PASSWORD="<yeni 16+ karakterli parola>" ./scripts/create-web-user.sh'
+# sonra /etc/dmcshop/web.env içindeki iki bağlantı dizesini User Id=dmcshop_web ve
+# yeni parola ile güncelle, ardından: sudo systemctl restart dmcshop-web
+```
+
+Doğrulama (sunucu, `dmcshop_web` ile): `scripts/tests/web-user.test.sh`.
+
 ---
 
 ## 3 — Azure Key Vault entegrasyonu
