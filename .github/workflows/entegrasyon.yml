@@ -1,0 +1,198 @@
+name: Entegrasyon
+
+# Gercek SQL Server 2025 CU8 konteynerine karsi kosan testler. Normal CI'da yok
+# cunku imaj birkac GB ve her kosu birkac dakika suruyor. Bu yuzden yalniz motoru
+# ilgilendiren yollar degisince, elle ve her pazartesi (haftalik.yml) kosuyor.
+#
+# Basarisizlik uc ayri yerde gorunur:
+#   1) "SQL Server imaji ve baslatma" adimi: imaj cekilemedi ya da motor acilmadi.
+#      Bu bir test hatasi DEGIL, altyapi hatasi. Hata notu "SQL Server baslatma" basligini tasir.
+#   2) "entegrasyon testleri" adimi: testler kostu ve bir tanesi dustu.
+#   3) "duman testleri" isi: sema ve seed betikleri temiz kurulumda bozuk.
+# Not: yol filtresi nedeniyle bu is akisi bazen hic baslamaz. Zorunlu kontrol olarak
+# tanimlanirsa "beklemede" kalir, bu yuzden zorunlu yapma.
+
+on:
+  pull_request:
+    paths:
+      - 'sql/**'
+      - 'app/src/DMCShop.Search/**'
+      - 'app/src/DMCShop.Data/**'
+      - 'app/src/DMCShop.Domain/**'
+      - 'app/src/DMCShop.Providers/**'
+      - 'app/src/DMCShop.Cli/**'
+      - 'app/tests/DMCShop.Tests.Integration/**'
+      - 'scripts/**'
+      - 'Directory.Build.props'
+      - 'Directory.Packages.props'
+      - 'global.json'
+      - '.github/workflows/entegrasyon.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'sql/**'
+      - 'app/src/DMCShop.Search/**'
+      - 'app/src/DMCShop.Data/**'
+      - 'app/src/DMCShop.Domain/**'
+      - 'app/src/DMCShop.Providers/**'
+      - 'app/src/DMCShop.Cli/**'
+      - 'app/tests/DMCShop.Tests.Integration/**'
+      - 'scripts/**'
+      - 'Directory.Build.props'
+      - 'Directory.Packages.props'
+      - 'global.json'
+      - '.github/workflows/entegrasyon.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: entegrasyon-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Uc yerde ayni etiket olmali: bu dosya, SqlServer2025Fixture.cs, scripts/docker-compose.yml.
+  # Etiketi yalniz bilerek, uc yerde birden degistir. "adim: etiket tutarliligi" bunu denetler.
+  SQL_IMAGE: mcr.microsoft.com/mssql/server:2025-CU8-ubuntu-24.04
+  # Kosucu kisa omurlu. Testcontainers'in temizleyici konteynerine gerek yok,
+  # ayrica yerelde bu imajin cekilmesi kimlik dogrulama hatasi verebiliyor.
+  TESTCONTAINERS_RYUK_DISABLED: "true"
+
+jobs:
+  entegrasyon:
+    name: Entegrasyon testleri (SQL Server 2025 CU8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: etiket tutarliligi
+        run: |
+          hata=0
+          for dosya in app/tests/DMCShop.Tests.Integration/SqlServer2025Fixture.cs scripts/docker-compose.yml; do
+            if ! grep -q "${SQL_IMAGE}" "${dosya}"; then
+              echo "::error file=${dosya}::SQL imaj etiketi ${SQL_IMAGE} ile ayni degil"
+              hata=1
+            fi
+          done
+          exit ${hata}
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      # Adim 1: altyapi. Burada duserse testlere hic gecilmez ve hata "baslatma" olarak gorunur.
+      - name: SQL Server imaji ve baslatma
+        run: |
+          basarisiz() {
+            echo "::error title=SQL Server baslatma hatasi::$1"
+            docker logs dmcshop-onkontrol 2>&1 | tail -40 || true
+            exit 10
+          }
+          for deneme in 1 2 3; do
+            docker pull "${SQL_IMAGE}" && break
+            [ "${deneme}" -eq 3 ] && basarisiz "imaj 3 denemede cekilemedi: ${SQL_IMAGE}"
+            sleep $((deneme * 10))
+          done
+          sifre="Ta1!$(openssl rand -hex 12)"
+          echo "::add-mask::${sifre}"
+          docker run -d --name dmcshop-onkontrol -e ACCEPT_EULA=Y -e MSSQL_PID=Developer \
+            -e MSSQL_SA_PASSWORD="${sifre}" "${SQL_IMAGE}" >/dev/null || basarisiz "konteyner baslatilamadi"
+          for i in $(seq 1 60); do
+            if docker exec dmcshop-onkontrol /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "${sifre}" -Q "SELECT 1" >/dev/null 2>&1; then
+              surum="$(docker exec dmcshop-onkontrol /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "${sifre}" -h -1 -W -Q "SET NOCOUNT ON; SELECT CAST(SERVERPROPERTY('ProductVersion') AS NVARCHAR(40))")"
+              echo "SQL Server hazir: ${surum}"
+              docker rm -f dmcshop-onkontrol >/dev/null
+              exit 0
+            fi
+            sleep 3
+          done
+          basarisiz "motor 180 sn icinde baglanti kabul etmedi"
+
+      # Adim 2: testler. Testcontainers kendi konteynerini baslatir. Burada konteyner
+      # baslatilamazsa fixture hata verir, ozet adimi bunu "baslatma" olarak ayirir.
+      - name: entegrasyon testleri
+        run: |
+          dotnet test app/tests/DMCShop.Tests.Integration -c Release --verbosity normal \
+            --logger "trx;LogFileName=entegrasyon.trx" --results-directory TestResults
+
+      - name: sonuc ozeti
+        if: always()
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import glob, re, xml.etree.ElementTree as ET
+          ns = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
+          dosyalar = glob.glob("TestResults/**/*.trx", recursive=True)
+          print("## Entegrasyon test sonucu\n")
+          if not dosyalar:
+              print("Sonuc dosyasi yok: testler hic baslamadi (derleme ya da altyapi hatasi).")
+              raise SystemExit
+          gecen = dusen = atlanan = 0
+          baslatma, test = [], []
+          for d in dosyalar:
+              for r in ET.parse(d).getroot().iterfind(".//t:UnitTestResult", ns):
+                  o = r.get("outcome")
+                  if o == "Passed": gecen += 1
+                  elif o == "NotExecuted": atlanan += 1
+                  elif o == "Failed":
+                      dusen += 1
+                      msg = (r.findtext(".//t:ErrorInfo/t:Message", default="", namespaces=ns) or "")
+                      ad = r.get("testName")
+                      if re.search(r"Docker|Testcontainers|InitializeAsync|SqlServer2025Fixture|Cannot connect|A network-related", msg):
+                          baslatma.append(ad)
+                      else:
+                          test.append(ad)
+          print(f"| Gecen | Dusen (test) | Dusen (baslatma) | Atlanan |\n| --- | --- | --- | --- |\n| {gecen} | {len(test)} | {len(baslatma)} | {atlanan} |\n")
+          if baslatma:
+              print("**Konteyner baslatma kaynakli (test hatasi degil):**\n" + "\n".join(f"- {a}" for a in baslatma) + "\n")
+          if test:
+              print("**Test hatasi:**\n" + "\n".join(f"- {a}" for a in test) + "\n")
+          if gecen + dusen + atlanan < 13:
+              import sys
+              print(f"::error::Beklenen en az 13 test, kosan {gecen + dusen + atlanan}", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      - name: test sonuc dosyasi
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: entegrasyon-trx
+          path: TestResults/**/*.trx
+          if-no-files-found: ignore
+
+  duman:
+    name: Duman testleri (sema, seed, betikler)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      # scripts/tests/*.test.sh: her biri kendi gecici SQL Server konteynerini kurar,
+      # depodaki gercek sema ve seed betiklerini calistirir. Yeni bir test eklenince
+      # buraya dokunmadan kosar. smoke.test.sh once kosar, o dusunce digerleri atlanir.
+      - name: betik testleri
+        run: |
+          set -u
+          sirali="scripts/tests/smoke.test.sh $(ls scripts/tests/*.test.sh | grep -v smoke.test.sh | tr '\n' ' ')"
+          dusen=0
+          for t in ${sirali}; do
+            echo "::group::${t}"
+            if bash "${t}"; then
+              echo "gecti: ${t}" >> "${GITHUB_STEP_SUMMARY}"
+            else
+              kod=$?
+              echo "::error title=Betik testi dustu::${t} (cikis ${kod})"
+              echo "dustu: ${t} (cikis ${kod})" >> "${GITHUB_STEP_SUMMARY}"
+              dusen=$((dusen + 1))
+              echo "::endgroup::"
+              [ "${t}" = "scripts/tests/smoke.test.sh" ] && { echo "duman testi dustu, digerleri atlandi"; break; }
+              continue
+            fi
+            echo "::endgroup::"
+          done
+          exit ${dusen}

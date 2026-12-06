@@ -28,8 +28,9 @@ jobs:
         run: dotnet build app/DMCShop.slnx -c Release --no-restore
 
       # Entegrasyon testleri gercek bir SQL Server 2025 CU8 konteyneri ayaga
-      # kaldiriyor ve imaj birkac GB. CI'da yalnizca birim testleri kosuyor.
-      # Entegrasyon icin yerelde:
+      # kaldiriyor ve imaj birkac GB. Bu is yalnizca birim testlerini kosuyor.
+      # Entegrasyon ve duman testleri entegrasyon.yml'de: SQL, arama katmani ve
+      # betikler degisince, elle ve her pazartesi kosuyor. Yerelde:
       #   dotnet test app/tests/DMCShop.Tests.Integration
       - name: birim testleri
         run: dotnet test app/tests/DMCShop.Tests.Unit -c Release --no-build --verbosity normal
