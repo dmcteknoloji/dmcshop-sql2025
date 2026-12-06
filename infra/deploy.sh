@@ -25,6 +25,9 @@ set -euo pipefail
 # dagitim sonunda ekrana basilir ve VM'de /opt/dmcshop/.sa-password'a yazilir.
 : "${DMCSHOP_SA_PASSWORD:=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)Aa1!}"
 : "${DMCSHOP_SSH_KEY:=$HOME/.ssh/dmcshop_ed25519}"
+# Web uygulamasinin kullanacagi kisitli SQL kullanicisinin (dmcshop_web) parolasi.
+# sa yalniz kurulum ve bakim icin kalir, web.env icine yazilmaz.
+: "${DMCSHOP_WEB_PASSWORD:=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)Aa1!}"
 : "${DMCSHOP_ALLOWED_CIDR:=*}"   # production için kendi IP/32
 : "${DMCSHOP_DOMAIN:=}"          # verilirse Caddy ile HTTPS (Let's Encrypt)
 
@@ -109,7 +112,7 @@ echo "==> Remote: docker compose + bootstrap + embed-products"
 # uzak kabukta aranir. Bu yuzden gerekli her degisken ssh komut satirinda
 # aktarilmali. DMCSHOP_DOMAIN unutulursa Caddy adimi sessizce atlanir.
 ssh "${SSH_OPTS[@]}" "${USER}@${FQDN}" \
-  "DMCSHOP_SA_PASSWORD='${DMCSHOP_SA_PASSWORD}' DMCSHOP_DOMAIN='${DMCSHOP_DOMAIN:-}' bash -se" <<'REMOTE'
+  "DMCSHOP_SA_PASSWORD='${DMCSHOP_SA_PASSWORD}' DMCSHOP_WEB_PASSWORD='${DMCSHOP_WEB_PASSWORD}' DMCSHOP_DOMAIN='${DMCSHOP_DOMAIN:-}' bash -se" <<'REMOTE'
 set -euo pipefail
 cd ~/dmcshop-sql2025
 
@@ -141,14 +144,19 @@ dotnet publish src/DMCShop.Web -c Release -o /home/dmcshop/dmcshop-publish --nol
 echo "  -> embed-products"
 dotnet run -c Release --project src/DMCShop.Cli -- embed-products
 
+echo "  -> web icin kisitli SQL kullanicisi (dmcshop_web)"
+./scripts/create-web-user.sh
+
 echo "  -> servis ortam dosyasi (baglanti dizesi)"
 # appsettings.json PUBLIC depoda ve varsayilan parolayi tasiyor; gercek
 # (rastgele uretilen) parola yalnizca burada, 0600 izinli dosyada durur.
+# Web sa ile DEGIL, yalniz okuma + sorgu gunlugu yazma yetkili dmcshop_web ile
+# baglanir (sql/45-web-user.sql).
 # 127.0.0.1: konteyner portu IPv4 loopback'e bagli, `localhost` ::1 olabilir.
 sudo install -d -m 0755 /etc/dmcshop
 sudo tee /etc/dmcshop/web.env >/dev/null <<ENVEOF
-DMCSHOP_ConnectionStrings__DMCShop=Server=127.0.0.1,1433;Database=dmcshop;User Id=sa;Password=${DMCSHOP_SA_PASSWORD};TrustServerCertificate=true;Encrypt=true
-ConnectionStrings__DMCShop=Server=127.0.0.1,1433;Database=dmcshop;User Id=sa;Password=${DMCSHOP_SA_PASSWORD};TrustServerCertificate=true;Encrypt=true
+DMCSHOP_ConnectionStrings__DMCShop=Server=127.0.0.1,1433;Database=dmcshop;User Id=dmcshop_web;Password=${DMCSHOP_WEB_PASSWORD};TrustServerCertificate=true;Encrypt=true
+ConnectionStrings__DMCShop=Server=127.0.0.1,1433;Database=dmcshop;User Id=dmcshop_web;Password=${DMCSHOP_WEB_PASSWORD};TrustServerCertificate=true;Encrypt=true
 ENVEOF
 sudo chmod 0600 /etc/dmcshop/web.env
 
