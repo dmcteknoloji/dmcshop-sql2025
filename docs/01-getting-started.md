@@ -38,8 +38,15 @@ Setup script şunları yapar:
 3. **Schema + showcase seed** — `bootstrap.sh` → 4 schema (`shop`, `graph`, `vector`, `ops`) + 120 ürün
 4. **(opsiyonel) Kurumsal seed** — `sql/30-33`: 50K ürün + 10K müşteri + 100K sipariş + 451K satır
 5. **Eksik vector satırı INSERT** — `vector.product_embedding` her ürün için source_text
-6. **Embedding üretimi** — Ollama bge-m3 · batch 32 · paralel
+6. **Embedding üretimi** — Ollama bge-m3 · batch 32 · paralel. Komut hata verirse kurulum
+   sıfırdan farklı kodla durur ve nedeni ekrana basılır
 7. **DiskANN vector index** — `CREATE VECTOR INDEX ... WITH (METRIC='cosine', TYPE='DiskANN')`
+8. **Doğrulama** — eksik embedding sayısı 0 mı, indeks kullanılabilir mi, indeks üzerinden
+   bir `VECTOR_SEARCH` sonuç veriyor mu
+
+5-8. adımlar `scripts/embed-products.sh` içindedir ve tek başına da çalıştırılabilir.
+Çıkış kodları: 10 SQL hatası, 11 embedding komutu hatası, 12 eksik embedding kaldı,
+13 indeks yok ya da arama yapılamıyor.
 
 ### Uygulamayı başlat
 
@@ -55,6 +62,8 @@ Setup idempotent. Tekrar çalıştırdığında:
 - Modeller varsa atlar
 - DB doluysa schema/seed atlar
 - Yeni eklenen ürünler için sadece eksik embedding'leri üretir (`--only-missing`)
+- Katalog ve indeks tamsa embedding adımını atlar, DiskANN indeksini yeniden kurmaz
+- Yarım kalan üretimden (Ollama düştü, model yok) eksik satırlardan devam eder
 
 ---
 
