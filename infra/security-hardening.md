@@ -169,7 +169,9 @@ Maliyet düşüşü: B4ms 16h × 5 gün/hafta ≈ 80h/ay → ~$25/ay (eskiden ~$
 
 ---
 
-## 7 — Backup
+## 7 — Yedek, doğrulama ve geri yükleme
+
+### 7.1 Yedek alma
 
 VM içinde `crontab -e`:
 
@@ -177,10 +179,80 @@ VM içinde `crontab -e`:
 0 2 * * *  /home/dmcshop/dmcshop-sql2025/scripts/backup.sh
 ```
 
-`BACKUP_DIR=/backups`, `RETAIN_DAYS=7` env değişkenleriyle özelleştirilebilir.
+`scripts/backup.sh` sırayla şunları yapar ve herhangi biri başarısız olursa sıfırdan farklı
+kodla çıkar, yarım dosyaları siler, eski yedeklere dokunmaz:
 
-Azure tarafı için **Azure Backup** veya **Azure SQL Managed Instance auto-backup** daha
-sağlam — VM disk snapshot eklenebilir:
+1. `BACKUP DATABASE ... WITH CHECKSUM` (`sqlcmd -b`, SQL hatası betiği durdurur)
+2. `RESTORE VERIFYONLY ... WITH CHECKSUM`
+3. VM'e kopyalama, konteynerdeki dosyayla SHA-256 karşılaştırması, `<dosya>.sha256` yazımı
+4. Rotasyon: yalnız 1-3 başarılıysa `RETAIN_DAYS` günden eski `.bak` ve `.sha256` dosyaları silinir
+
+Ortam değişkenleri: `BACKUP_DIR` (`/backups`), `RETAIN_DAYS` (7), `DMCSHOP_DB` (`dmcshop`),
+`DMCSHOP_SQL_CONTAINER` (`dmcshop-mssql`).
+
+`VERIFYONLY` yedeğin okunabildiğini gösterir, geri yüklenebildiğini göstermez. Bunun için 7.2.
+
+### 7.2 Geri yükleme testi (ayrı SQL örneğinde)
+
+```bash
+scripts/restore-verify.sh                      # BACKUP_DIR içindeki en yeni yedek
+scripts/restore-verify.sh /backups/dmcshop_20261206_020000.bak
+```
+
+Betik yedeği üretimden ayrı, geçici bir SQL Server konteynerine (aynı imaj etiketi, port yayınlamaz,
+rastgele parola) geri yükler, işi bitince konteyneri siler. Üretim veritabanına dokunmaz.
+Sırayla: SHA-256, `RESTORE ... WITH CHECKSUM`, `DBCC CHECKDB`, `shop.product`, `shop.customer`,
+`shop.[order]` satır sayıları, vektör indeksi varsa `VECTOR_SEARCH` ile bir arama.
+
+Çıkış kodları: 20 SHA-256 uyuşmuyor, 21 geri yükleme başarısız, 22 `CHECKDB` hata verdi,
+23 anahtar tablo boş ya da arama sonuç vermedi, 24 geçici konteyner başlamadı.
+
+Haftalık çalıştırma önerisi:
+
+```cron
+0 4 * * 0  /home/dmcshop/dmcshop-sql2025/scripts/restore-verify.sh >> /var/log/dmcshop-restore-verify.log 2>&1
+```
+
+Geçici örnek `MSSQL_MEMORY_LIMIT_MB=1536` ile sınırlanır (`VERIFY_MEMORY_MB`). 8 GB'lık demo VM'de
+SQL Server (3 GB) ve Ollama (~2,5 GB) zaten çalışıyor. Bu betik o VM'de ölçülmedi, bellek sıkışırsa
+yedeği başka bir makineye alıp orada çalıştırın (Docker yeterli).
+
+### 7.3 Harici saklama ve saklama süresi
+
+`/backups` VM diskindedir. VM ya da diski kaybolursa yedek de gider, bu yüzden tek başına yedek sayılmaz.
+Aşağıdaki öneri denenmedi, Azure kaynağı gerektirir:
+
+- Ayrı bir depolama hesabında (tercihen başka bölge) bir blob kapsayıcısı. VM'in yönetilen kimliğine
+  yalnız o kapsayıcı için `Storage Blob Data Contributor` rolü.
+- `backup.sh` bittikten sonra `.bak` ve `.sha256` dosyalarının yüklenmesi:
+  `az storage blob upload --auth-mode login --account-name <hesap> --container-name dmcshop-yedek --file <dosya> --name <ad>`
+- Saklama: VM'de 7 gün (`RETAIN_DAYS`), blob tarafında yaşam döngüsü kuralıyla 30 gün.
+- Demo verisi `bootstrap.sh` + `embed-products.sh` ile yaklaşık 3 dakikada yeniden üretilebilir.
+  Yedek asıl olarak `vector.query_log` geçmişi ve elle yapılan değişiklikler için anlamlıdır.
+
+### 7.4 VM kaybında geri yükleme adımları
+
+1. `infra/deploy.sh` ile yeni VM, ya da `docker compose -f scripts/docker-compose.yml up -d` ile yeni SQL Server.
+2. Yedeği ve `.sha256` dosyasını harici depodan indirin.
+3. Önce `scripts/restore-verify.sh <yedek>` ile ayrı örnekte doğrulayın. Başarısızsa bir önceki yedeği deneyin.
+4. Üretim örneğine geri yükleme:
+
+```bash
+docker cp dmcshop_YYYYMMDD_HHMMSS.bak dmcshop-mssql:/var/opt/mssql/backup/
+docker exec dmcshop-mssql /opt/mssql-tools18/bin/sqlcmd -b -C -S localhost -U sa -P "$DMCSHOP_SA_PASSWORD" -Q \
+  "RESTORE DATABASE dmcshop FROM DISK = N'/var/opt/mssql/backup/dmcshop_YYYYMMDD_HHMMSS.bak' WITH REPLACE, CHECKSUM, RECOVERY"
+docker exec dmcshop-mssql rm /var/opt/mssql/backup/dmcshop_YYYYMMDD_HHMMSS.bak
+```
+
+5. `scripts/embed-products.sh` ile embedding kapsamı ve vektör indeksi doğrulaması.
+6. `sudo systemctl restart dmcshop-web`.
+
+Not: Bu adımların geri yükleme çekirdeği (`RESTORE ... WITH CHECKSUM`, `CHECKDB`, vektör indeksiyle arama)
+`scripts/tests/backup.test.sh` içinde denendi. Üretim örneğine doğrudan `REPLACE` ile yükleme ve Azure adımları
+denenmedi.
+
+Azure tarafı için **Azure Backup** de değerlendirilebilir. VM disk anlık görüntüsü ek önlemdir:
+
 ```bash
 az snapshot create -g rg-dmcshop-demo -n dmcshop-vm-osdisk-snap-$(date +%Y%m%d) \
     --source $(az vm show -g rg-dmcshop-demo -n dmcshop-vm --query storageProfile.osDisk.managedDisk.id -o tsv)
