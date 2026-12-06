@@ -1,3 +1,4 @@
+using DMCShop.Web;
 using DMCShop.Data;
 using DMCShop.Providers;
 using DMCShop.Search;
@@ -21,6 +22,8 @@ builder.Services
 
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
+
+builder.Services.AddDMCShopHealth();
 
 var app = builder.Build();
 
@@ -72,6 +75,8 @@ app.MapGet("/api/rank-of", async (string q, int productId, int? pool, VectorSear
     for (int i = 0; i < hits.Count; i++) if (hits[i].ProductId == productId) { idx = i; break; }
     return Results.Json(new { productId, rank = idx, totalScanned = hits.Count, distance = idx >= 0 ? hits[idx].Distance : (double?)null });
 });
+
+app.MapDMCShopHealth();
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();

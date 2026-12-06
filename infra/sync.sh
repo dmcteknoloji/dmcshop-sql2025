@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # ============================================================================
 # infra/sync.sh
-# Mevcut Azure VM'sine kod değişikliklerini gönderir, Release publish yapar,
-# systemd servisini restart eder. İdempotent.
+# Mevcut Azure VM'sine kod değişikliklerini gönderir, yeni sürümü ayrı dizinde
+# yayınlar, geçirir, sağlık ve arama kontrolünden geçmezse önceki sürüme döner
+# (ayrıntı: infra/release.sh). Başarısızsa hata koduyla çıkar. İdempotent.
 # ============================================================================
 
 set -euo pipefail
@@ -25,16 +26,17 @@ rsync -azh --delete \
     -e "ssh ${SSH_OPTS[*]}" \
     "${REPO_ROOT}/" "${USER}@${FQDN}:/home/${USER}/dmcshop-sql2025/"
 
-echo "==> publish + restart"
-ssh "${SSH_OPTS[@]}" "${USER}@${FQDN}" 'bash -se' <<'REMOTE'
-set -euo pipefail
-cd ~/dmcshop-sql2025/app
-
-dotnet publish src/DMCShop.Web -c Release -o /home/dmcshop/dmcshop-publish --nologo 2>&1 | tail -5
-
-sudo systemctl restart dmcshop-web
-sleep 4
-sudo systemctl status dmcshop-web --no-pager | head -6
-REMOTE
+echo "==> yayin + gecis + saglik kontrolu (infra/release.sh)"
+# Yeni paket surume ozel dizinde hazirlanir, yalniz hazirsa gecirilir, /health/ready
+# ve arama kontrolunden gecmezse onceki surume donulur. Cikis kodu:
+#   0 tamam, 1 yayin basarisiz (hicbir sey degismedi),
+#   2 yeni surum saglikli degil, onceki surume donuldu,
+#   3 geri donus de basarisiz (mudahale gerekir)
+rc=0
+ssh "${SSH_OPTS[@]}" "${USER}@${FQDN}" 'cd ~/dmcshop-sql2025 && ./infra/release.sh' || rc=$?
+if [[ "${rc}" -ne 0 ]]; then
+    echo "==> DAGITIM BASARISIZ (cikis kodu ${rc})" >&2
+    exit "${rc}"
+fi
 
 echo "==> tamam → http://${FQDN}"
