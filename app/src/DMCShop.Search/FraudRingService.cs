@@ -49,7 +49,8 @@ public sealed class FraudRingService(DMCShopDbContext db)
                     RiskLevel:     rdr.GetString(1),
                     CustomerCount: rdr.GetInt32(2),
                     CustomerList:  rdr.IsDBNull(3) ? string.Empty : rdr.GetString(3),
-                    Evidence:      rdr.IsDBNull(4) ? string.Empty : rdr.GetString(4)));
+                    Evidence:      rdr.IsDBNull(4) ? string.Empty : rdr.GetString(4),
+                    SignalKey:     rdr.GetString(5)));
             }
         }
         finally
@@ -120,7 +121,7 @@ public sealed class FraudRingService(DMCShopDbContext db)
         };
         return $"""
             WITH all_rings AS ({AllRingsCte()})
-            SELECT Pattern, RiskLevel, CustomerCount, CustomerList, Evidence
+            SELECT Pattern, RiskLevel, CustomerCount, CustomerList, Evidence, SignalKey
             FROM   all_rings
             WHERE (@risk    IS NULL OR RiskLevel = @risk)
               AND (@pattern IS NULL OR Pattern   = @pattern)
@@ -131,27 +132,31 @@ public sealed class FraudRingService(DMCShopDbContext db)
             """;
     }
 
-    private static string AllRingsCte() => """
+    /// <summary>Kart grubu anahtari: parmak izinin ilk 16 karakteri (tam deger URL'ye girmez).</summary>
+    public const int CardKeyLength = 16;
+
+    private static string AllRingsCte() => $"""
         SELECT 'shared_device' AS Pattern,
                CASE WHEN cust_n >= 4 THEN 'HIGH' ELSE 'MEDIUM' END AS RiskLevel,
                cust_n AS CustomerCount,
                customers AS CustomerList,
-               N'Aynı cihaz parmak izi (fp:' + ev + N'…) ' + CAST(cust_n AS NVARCHAR(8)) + N' müşteri tarafından kullanılıyor' AS Evidence
+               N'Aynı cihaz parmak izi (fp:' + LEFT(sig, 12) + N'…) ' + CAST(cust_n AS NVARCHAR(8)) + N' müşteri tarafından kullanılıyor' AS Evidence,
+               CAST(RTRIM(sig) AS NVARCHAR(64)) AS SignalKey
         FROM (
-            SELECT d.device_id, COUNT(DISTINCT cd.customer_id) AS cust_n,
-                   STRING_AGG(c.full_name, ', ') WITHIN GROUP (ORDER BY c.full_name) AS customers,
-                   MAX(LEFT(d.fingerprint, 12)) AS ev
+            SELECT d.device_id, d.fingerprint AS sig, COUNT(DISTINCT cd.customer_id) AS cust_n,
+                   STRING_AGG(c.full_name, ', ') WITHIN GROUP (ORDER BY c.full_name) AS customers
             FROM   shop.customer_device cd
             JOIN   shop.device   d ON d.device_id   = cd.device_id
             JOIN   shop.customer c ON c.customer_id = cd.customer_id
-            GROUP BY d.device_id
+            GROUP BY d.device_id, d.fingerprint
             HAVING COUNT(DISTINCT cd.customer_id) >= 2
         ) AS sd
         UNION ALL
         SELECT 'shared_ip',
                CASE WHEN cust_n >= 5 THEN 'HIGH' ELSE 'MEDIUM' END,
                cust_n, customers,
-               N'Aynı IP adresi (' + sig + N') ' + CAST(cust_n AS NVARCHAR(8)) + N' müşteri tarafından kullanılıyor'
+               N'Aynı IP adresi (' + sig + N') ' + CAST(cust_n AS NVARCHAR(8)) + N' müşteri tarafından kullanılıyor',
+               CAST(sig AS NVARCHAR(64))
         FROM (
             SELECT d.ip_address AS sig, COUNT(DISTINCT cd.customer_id) AS cust_n,
                    STRING_AGG(c.full_name, ', ') WITHIN GROUP (ORDER BY c.full_name) AS customers
@@ -165,7 +170,8 @@ public sealed class FraudRingService(DMCShopDbContext db)
         SELECT 'shared_card',
                CASE WHEN cust_n >= 3 THEN 'HIGH' ELSE 'MEDIUM' END,
                cust_n, customers,
-               N'Aynı kart parmak izi (SHA-256) ' + CAST(cust_n AS NVARCHAR(8)) + N' müşteride kayıtlı'
+               N'Aynı kart parmak izi (SHA-256) ' + CAST(cust_n AS NVARCHAR(8)) + N' müşteride kayıtlı',
+               CAST(LEFT(sig, {CardKeyLength}) AS NVARCHAR(64))
         FROM (
             SELECT pm.card_fingerprint AS sig, COUNT(DISTINCT pm.customer_id) AS cust_n,
                    STRING_AGG(c.full_name, ', ') WITHIN GROUP (ORDER BY c.full_name) AS customers
@@ -183,6 +189,13 @@ public sealed record FraudSummary(long Total, int HighCount, int MediumCount, in
 /// <summary>Fraud ring detay sorguları — /fraud/{pattern}/{signal} visualizer için.</summary>
 public sealed class FraudRingDetailService(DMCShopDbContext db)
 {
+    // Listenin urettigi anahtarlar: cihaz icin tam parmak izi, kart icin ilk
+    // CardKeyLength karakter, IP icin adresin kendisi. Eski baglantilar daha
+    // kisa onek (cihaz 12, kart 8) kullandigi icin onek eslesmesi korunuyor,
+    // ama cok kisa deger tum satirlari eslestirmesin diye alt sinir var.
+    private const int DeviceKeyMinLength = 12;
+    private const int CardKeyMinLength   = 8;
+
     public async Task<FraudRingDetail?> GetAsync(string pattern, string signal, CancellationToken ct = default)
     {
         return pattern switch
@@ -196,17 +209,18 @@ public sealed class FraudRingDetailService(DMCShopDbContext db)
 
     private async Task<FraudRingDetail?> DeviceRingAsync(string signal, CancellationToken ct)
     {
+        if (signal.Length < DeviceKeyMinLength) return null;
         var sql = """
             SELECT TOP (1) d.device_id, d.fingerprint, d.ip_address
             FROM   shop.device d
-            WHERE  LEFT(d.fingerprint, 12) = @sig;
+            WHERE  LEFT(d.fingerprint, LEN(@sig)) = @sig;
 
-            SELECT c.customer_id, c.full_name, ISNULL(c.city, '') AS city,
+            SELECT DISTINCT c.customer_id, c.full_name, ISNULL(c.city, '') AS city,
                    (SELECT COUNT(*) FROM shop.[order] o WHERE o.customer_id = c.customer_id) AS orders
             FROM   shop.customer_device cd
             JOIN   shop.customer        c ON c.customer_id = cd.customer_id
             JOIN   shop.device          d ON d.device_id   = cd.device_id
-            WHERE  LEFT(d.fingerprint, 12) = @sig
+            WHERE  LEFT(d.fingerprint, LEN(@sig)) = @sig
             ORDER BY c.full_name;
             """;
         var (conn, opened) = await OpenAsync(ct);
@@ -281,16 +295,17 @@ public sealed class FraudRingDetailService(DMCShopDbContext db)
 
     private async Task<FraudRingDetail?> CardRingAsync(string signal, CancellationToken ct)
     {
+        if (signal.Length < CardKeyMinLength) return null;
         var sql = """
             SELECT TOP (1) pm.card_fingerprint
             FROM   shop.payment_method pm
-            WHERE  LEFT(pm.card_fingerprint, 8) = @sig;
+            WHERE  LEFT(pm.card_fingerprint, LEN(@sig)) = @sig;
 
-            SELECT c.customer_id, c.full_name, ISNULL(c.city, '') AS city,
+            SELECT DISTINCT c.customer_id, c.full_name, ISNULL(c.city, '') AS city,
                    (SELECT COUNT(*) FROM shop.[order] o WHERE o.customer_id = c.customer_id) AS orders
             FROM   shop.payment_method pm
             JOIN   shop.customer       c ON c.customer_id = pm.customer_id
-            WHERE  LEFT(pm.card_fingerprint, 8) = @sig
+            WHERE  LEFT(pm.card_fingerprint, LEN(@sig)) = @sig
             ORDER BY c.full_name;
             """;
         var (conn, opened) = await OpenAsync(ct);

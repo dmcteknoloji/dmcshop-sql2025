@@ -14,6 +14,7 @@
     <PackageReference Include="coverlet.collector" />
     <PackageReference Include="FluentAssertions" />
     <PackageReference Include="Testcontainers.MsSql" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
   </ItemGroup>
 
   <ItemGroup>
@@ -24,6 +25,7 @@
     <ProjectReference Include="..\..\src\DMCShop.Data\DMCShop.Data.csproj" />
     <ProjectReference Include="..\..\src\DMCShop.Providers\DMCShop.Providers.csproj" />
     <ProjectReference Include="..\..\src\DMCShop.Search\DMCShop.Search.csproj" />
+    <ProjectReference Include="..\..\src\DMCShop.Web\DMCShop.Web.csproj" />
   </ItemGroup>
 
 </Project>

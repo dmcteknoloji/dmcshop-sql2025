@@ -42,7 +42,22 @@ Sonunda demo URL: `http://dmcshop-<hash>.germanywestcentral.cloudapp.azure.com`
 ./infra/sync.sh
 ```
 
-Sadece rsync + `dotnet build` + `systemctl restart dmcshop-web`. Bootstrap'a dokunmaz.
+Rsync ile kodu gönderir, VM'de `infra/release.sh` çalıştırır. Bootstrap'a dokunmaz.
+
+`release.sh` sırayla şunu yapar:
+
+1. Yeni paketi `~/dmcshop-releases/<zaman>` altında ayrı dizinde yayınlar. Yayın yarıda kesilirse çalışan sürüme dokunulmaz (çıkış kodu 1).
+2. `~/dmcshop-publish` bağlantısını yeni dizine çevirir, servisi yeniden başlatır. İlk çalıştırmada eski düz dizin `oncesi-*` adıyla saklanır.
+3. `/health/live` ve `/health/ready` (SQL Server'a bağlanıp `shop.product` okur, 3 sn sınırı var) 90 sn içinde 200 dönmeli.
+4. `/api/retrieve` en az bir ürün döndürmeli. Sayfa açılıp arama boş dönerse yeni sürüm kabul edilmez.
+5. 3 ya da 4 başarısızsa bağlantı önceki sürüme çevrilir, servis yeniden başlar, hazır olması beklenir. Betik **sıfırdan farklı kodla** çıkar (2: önceki sürüme dönüldü, 3: geri dönüş de başarısız, müdahale gerekir).
+6. Başarıda en yeni 3 sürüm tutulur.
+
+`/health/ready` Ollama'yı sormaz. Model ilk istekte yavaş açılabilir ve bu web'i trafikten çıkarmamalı. Arama ve yanıt üretimi adım 4'te ayrıca sınanır.
+
+İzleme için `/health/live` ve `/health/ready` ayrı kullanılabilir. SQL yanıt vermezse `/health/ready` en çok 3 sn sonra 503 döner, `/health/live` etkilenmez.
+
+Elle geri dönüş: `ln -sfn ~/dmcshop-releases/<eski-dizin> ~/dmcshop-publish && sudo systemctl restart dmcshop-web`.
 
 ## Logları izle
 
@@ -72,5 +87,6 @@ ssh -i ~/.ssh/dmcshop_ed25519 dmcshop@<fqdn> 'sudo journalctl -u dmcshop-web -f'
 | `main.bicep` | Tüm Azure kaynakları (tek dosya, modülsüz) |
 | `cloud-init.yaml` | VM ilk boot hazırlığı: docker + .NET 10 + sqlcmd + systemd unit |
 | `deploy.sh` | İlk kurulum — RG + Bicep + remote bootstrap |
-| `sync.sh` | Sonraki güncellemeler — sadece kod + restart |
+| `sync.sh` | Sonraki güncellemeler: kodu gönderir, `release.sh` çalıştırır |
+| `release.sh` | VM'de sürüm dizinine yayın, geçiş, sağlık ve arama kontrolü, başarısızsa geri dönüş |
 | `teardown.sh` | RG sil |
