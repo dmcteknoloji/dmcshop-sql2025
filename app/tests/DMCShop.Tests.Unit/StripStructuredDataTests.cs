@@ -32,6 +32,11 @@ public class StripStructuredDataTests
                 "French Press'yi kullanarak kahvaltıda kahve hazırlayabilirsin.")]
     [InlineData("Gore-Tex ile su geçirmez. Bu yağmurluk,寒冷な天候下で快適に過ご할 수 있습니다.",
                 "Gore-Tex ile su geçirmez. Bu yağmurluk.")]
+    [InlineData("* Kazak Yün Boğazlı — 920,00 ₪. * Kazak Yün Boğazlı, kış için sıcak tutar.",
+                "Kazak Yün Boğazlı. Kazak Yün Boğazlı, kış için sıcak tutar.")]
+    [InlineData("Kış için 2.000 TL altında Yün Kazak Antrasit öneriyorum.",
+                "Kış için 2.000 TL altında Yün Kazak Antrasit öneriyorum.")]
+    [InlineData("Yün Kazak Antrasit — 890,00 TL. Sıcak tutar.", "Yün Kazak Antrasit. Sıcak tutar.")]
     public void Temizlikten_artik_kalmiyor(string input, string expected)
     {
         var hits = new[]

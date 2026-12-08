@@ -52,6 +52,7 @@ public sealed class RagAssistantService(
         var s = ProductRefPattern.Replace(text, string.Empty);   // "#1041"
         s = PricePattern.Replace(s, string.Empty);               // "1.234,56 ₺"
         s = CjkPattern.Replace(s, string.Empty);                 // "啜饮"
+        s = BulletPattern.Replace(s, string.Empty);              // "* Kazak"
 
         // "Logitech MX Master 3S — Elektronik." -> kategori eki baglamdan
         // kopyalanmis, cumleye bir sey katmiyor.
@@ -98,8 +99,15 @@ public sealed class RagAssistantService(
     private static readonly System.Text.RegularExpressions.Regex ProductRefPattern =
         new(@"#\d+\s*", System.Text.RegularExpressions.RegexOptions.Compiled);
 
+    // Baglamdaki bicim "920,00 ₺". Model sembolu bazen ₪ ya da "TL" yaziyor
+    // (2026-12-08 canlida "920,00 ₪"). "TL" yalniz kurusluyla siliniyor ki
+    // kullanicinin sorudan tekrarladigi "2.000 TL altinda" bozulmasin.
     private static readonly System.Text.RegularExpressions.Regex PricePattern =
-        new(@"\d[\d.,]*\s*₺", System.Text.RegularExpressions.RegexOptions.Compiled);
+        new(@"\d[\d.,]*\s*[₺₪]|\d[\d.]*,\d{2}\s*TL\b", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    // Madde isareti istemde yasak ama model yine "* Urun" yaziyor.
+    private static readonly System.Text.RegularExpressions.Regex BulletPattern =
+        new(@"(?<=^\s*|[.!?:]\s*)[*•]\s+", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     private static readonly System.Text.RegularExpressions.Regex DanglingSeparator =
         new(@"\s*[—–-]\s*(?=[.,;:!?]|$)", System.Text.RegularExpressions.RegexOptions.Compiled);
