@@ -30,6 +30,8 @@ public class StripStructuredDataTests
                 "Logitech MX Master 3S. Uzun kullanımda bilek yormaz.")]
     [InlineData("French Press'yi kullanarak kahvaltıda啜饮 kahve hazırlayabilirsin.",
                 "French Press'yi kullanarak kahvaltıda kahve hazırlayabilirsin.")]
+    [InlineData("Gore-Tex ile su geçirmez. Bu yağmurluk,寒冷な天候下で快適に過ご할 수 있습니다.",
+                "Gore-Tex ile su geçirmez. Bu yağmurluk.")]
     public void Temizlikten_artik_kalmiyor(string input, string expected)
     {
         var hits = new[]
