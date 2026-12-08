@@ -19,6 +19,37 @@ public class StripStructuredDataTests
         RagAssistantService.StripStructuredData(input).Should().Be(expected);
     }
 
+    // 2026-12-08 canli demoda ve sunucuda ayni baglamla uretilen ham cevaplar.
+    [Theory]
+    [InlineData("#1072 Kazak Yün Boğazlı; 920,00 ₺. Kış için sıcak ve yumuşak.",
+                "Kazak Yün Boğazlı. Kış için sıcak ve yumuşak.")]
+    [InlineData("Logitech MX Master 3S (#1022)", "Logitech MX Master 3S")]
+    [InlineData("[#1035] Akıllı Saat Garmin Fenix 7 — Elektronik — 21.500,00 ₺. GPS ve kalp ritmi ölçer.",
+                "Akıllı Saat Garmin Fenix 7. GPS ve kalp ritmi ölçer.")]
+    [InlineData("Logitech MX Master 3S — Elektronik — 3.200,00 ₺. Uzun kullanımda bilek yormaz.",
+                "Logitech MX Master 3S. Uzun kullanımda bilek yormaz.")]
+    [InlineData("French Press'yi kullanarak kahvaltıda啜饮 kahve hazırlayabilirsin.",
+                "French Press'yi kullanarak kahvaltıda kahve hazırlayabilirsin.")]
+    public void Temizlikten_artik_kalmiyor(string input, string expected)
+    {
+        var hits = new[]
+        {
+            Hit("Elektronik"), Hit("Giyim"), Hit("Ev"),
+        };
+        RagAssistantService.StripStructuredData(input, hits).Should().Be(expected);
+    }
+
+    [Fact]
+    public void Kategori_adi_cumle_icinde_kaliyor()
+    {
+        // Yalniz ayracla eklenmis kategori siliniyor, cumledeki kelime degil.
+        const string text = "Bu ürün elektronik eşyalar arasında en hafifi. Giyim için değil.";
+        RagAssistantService.StripStructuredData(text, new[] { Hit("Elektronik"), Hit("Giyim") }).Should().Be(text);
+    }
+
+    private static DMCShop.Domain.Dtos.ProductHit Hit(string category) =>
+        new(1, "SKU", "Ad", category, 1m, "", 0.1);
+
     [Fact]
     public void Duz_cumleye_dokunmuyor()
     {
