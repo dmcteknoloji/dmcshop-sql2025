@@ -235,7 +235,7 @@
                     // Akis sirasinda da suzuyoruz ki kullanici once "#1083"
                     // gorup sonra kaybolmasin.
                     active.AccumulatedText =
-                        RagAssistantService.StripStructuredData(sb.ToString());
+                        RagAssistantService.StripStructuredData(sb.ToString(), chunk.UsedProducts);
                 }
                 if (chunk.IsFinal) active.Phase = "done";
 
@@ -249,7 +249,7 @@
             // ekranda "#1083 ... 450,00 ₺" kaliyordu.
             var finalAnswer = new RagAnswer(
                 active.Question,
-                RagAssistantService.StripStructuredData(active.AccumulatedText),
+                RagAssistantService.StripStructuredData(active.AccumulatedText, active.UsedProducts),
                 active.UsedProducts ?? Array.Empty<ProductHit>(),
                 active.RetrievalLatencyMs,
                 active.LlmLatencyMs,
