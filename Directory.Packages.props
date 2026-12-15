@@ -48,6 +48,10 @@
          var; haftalik kontrol NU1902/NU1903 ile kirmiziydi. Yamali surume
          sabitlendi. -->
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.14" />
+    <!-- Mvc.Testing uzerinden gelen Microsoft.Extensions.Validation 10.0.7'de
+         yuksek onemli acik var (GHSA-rqwp-67g9-2w53); haftalik kontrol NU1903
+         ile kirmiziydi. Yamali surume sabitlendi. -->
+    <PackageVersion Include="Microsoft.Extensions.Validation" Version="10.0.16" />
     <PackageVersion Include="FluentAssertions" Version="6.12.2" />
     <PackageVersion Include="NSubstitute" Version="5.3.0" />
   </ItemGroup>
